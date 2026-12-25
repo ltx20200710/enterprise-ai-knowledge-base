@@ -1,0 +1,30 @@
+# prod profile：PostgreSQL + pgvector + Redis。
+# 启动前必须注入 JWT_SECRET（未注入拒绝启动），并按 docker-compose.yml 起 pgvector 与 Redis，
+# 用 db-schema-pgvector.sql 建表（含 vector 列与 hnsw 索引、部门权限字段）。
+# 真实接线（非预留）：rag.retrieval.pgvector=true 时向量召回走 pgvector <=> SQL（带 kb 权限过滤），
+# 入库同步写 chunks.embedding_vector 列；rag.cache.redis=true 时问答缓存走 StringRedisTemplate。
+# 种子数据 prod 默认关闭（不创建默认口令账号），需要演示数据时显式 RAG_SEED_ENABLED=true。
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/enterprise_rag}
+    username: ${DB_USERNAME:rag}
+    password: ${DB_PASSWORD:rag}
+    driver-class-name: org.postgresql.Driver
+  sql:
+    init:
+      mode: never
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+  autoconfigure:
+    exclude: []
+rag:
+  jwt-secret: ${JWT_SECRET:}
+  seed:
+    enabled: ${RAG_SEED_ENABLED:false}
+  retrieval:
+    pgvector: true
+  cache:
+    redis: true

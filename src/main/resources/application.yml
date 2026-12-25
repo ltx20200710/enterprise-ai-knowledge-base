@@ -1,0 +1,88 @@
+server:
+  port: ${SERVER_PORT:8082}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+  tomcat:
+    # 请求体/表单大小限制（文件上传走 multipart 上限 20MB，普通表单/JSON 不需要大体积）
+    max-http-form-post-size: 1MB
+    max-swallow-size: 2MB
+    max-http-request-header-size: 16KB
+spring:
+  application:
+    name: enterprise-rag
+  profiles:
+    default: local
+  datasource:
+    # local profile：H2 内存库，向量存 chunks.embedding 列并在启动时载入内存向量库做余弦检索。
+    # prod profile 见 application-prod.yml（PostgreSQL + pgvector，rag.retrieval.pgvector=true 时
+    # 向量召回走 pgvector <=> SQL，入库同步写 embedding_vector 列）。
+    url: jdbc:h2:mem:rag;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  sql:
+    init:
+      encoding: UTF-8
+      mode: always
+      schema-locations: classpath:db/schema.sql
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 21MB
+  autoconfigure:
+    exclude:
+      # local 不连接 Redis；prod profile 中取消排除并配置连接（问答缓存走 Redis）
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+  jackson:
+    # 契约字段即使为 null 也返回（如系统管理员的 departmentId、文档 errorMessage），便于前端严格对接
+    default-property-inclusion: always
+rag:
+  # JWT 密钥：环境变量 JWT_SECRET 注入；未注入时非 prod 生成随机临时密钥并告警（重启 token 失效，
+  # 无硬编码兜底），prod 拒绝启动（fail-fast）
+  jwt-secret: ${JWT_SECRET:}
+  seed:
+    # 种子数据开关：local profile 默认开启；其它环境（含 prod）默认关闭，
+    # 显式 RAG_SEED_ENABLED=true 才创建种子账号/文档
+    enabled: ${RAG_SEED_ENABLED:false}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080}
+  llm:
+    # OpenAI 兼容接口（LangChain4j OpenAiChatModel）。
+    # 配置 LLM_API_KEY 后问答生成走真实大模型（同一检索/工具链，maxTokens 与超时见下）；
+    # 未配置时走本地抽取式生成引擎，embedding 走本地确定性哈希向量（384 维，与 pgvector 列一致）。
+    base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
+    api-key: ${LLM_API_KEY:}
+    chat-model: ${LLM_CHAT_MODEL:gpt-4o-mini}
+    embedding-model: ${LLM_EMBEDDING_MODEL:text-embedding-3-small}
+    max-tokens: ${LLM_MAX_TOKENS:1200}
+    timeout-seconds: ${LLM_TIMEOUT_SECONDS:45}
+  retrieval:
+    top-k: 5
+    # 拒答阈值：最高融合相关度低于该值时明确拒答，不编造。
+    # 标定数据（44 条标注集整句检索最高分，2026-12-25 实测）：
+    # 应答 32 条最低 0.2028（长多主题整句 0.1670，但走子问题拆分后最高 0.4247）；
+    # 应拒答 12 条（含近域拒答 6 条）最高 0.1500（家属报销）、次高 0.1361（年终奖个税）。
+    # 阈值 0.18 位于两区间之间（距应答下限 -0.023、距拒答上限 +0.030）。
+    refuse-threshold: 0.18
+    # pgvector 向量召回（prod 打开）：入库写 embedding_vector，召回走 <=> SQL 带权限过滤
+    pgvector: ${RAG_PGVECTOR:false}
+  cache:
+    # 问答缓存走 Redis（prod 打开）；local 用进程内有界 LRU
+    redis: ${RAG_CACHE_REDIS:false}
+  rate:
+    chat-per-minute: ${CHAT_RATE_PER_MINUTE:30}
+    mcp-per-minute: ${MCP_RATE_PER_MINUTE:60}
+  quota:
+    monthly-tokens: 200000
+  upload:
+    daily-quota: 50
+  eval:
+    cooldown-seconds: 60
+logging:
+  level:
+    com.ltx.rag: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{requestId:-}] %logger{36} - %msg%n"

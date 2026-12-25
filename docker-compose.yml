@@ -1,0 +1,91 @@
+# 企业级 AI 知识库问答系统 —— prod 部署编排
+# 使用方式：cp .env.example .env 并填写 JWT_SECRET / DB_PASSWORD / REDIS_PASSWORD 后
+# 执行 docker compose up -d --build
+# 后端以 prod profile 运行：PostgreSQL+pgvector 存业务数据与向量，Redis 供会话/缓存/限流扩展。
+# 安全默认：所有端口仅绑定 127.0.0.1（对外暴露请走反向代理并启用 HTTPS），
+# 数据库与 Redis 口令必填（未设置 compose 直接报错，不使用弱默认口令）。
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-enterprise_rag}
+      POSTGRES_USER: ${DB_USERNAME:-rag}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 必填，请在 .env 中设置强口令}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - rag-pgdata:/var/lib/postgresql/data
+      # 首次启动自动建表（含 vector 列与 hnsw 索引、部门权限字段）
+      - ./db-schema-pgvector.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-rag} -d ${DB_NAME:-enterprise_rag}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7.2.5-alpine
+    container_name: rag-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD 必填，请在 .env 中设置强口令}
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - rag-redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rag-backend
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8082
+      # prod 必填，未注入后端拒绝启动（fail-fast）
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET 必填，至少 32 字符}
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-enterprise_rag}
+      DB_USERNAME: ${DB_USERNAME:-rag}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 必填，请在 .env 中设置强口令}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD 必填，请在 .env 中设置强口令}
+      # 限流（次/分钟）：问答接口与 MCP 工具调用
+      CHAT_RATE_PER_MINUTE: ${CHAT_RATE_PER_MINUTE:-30}
+      MCP_RATE_PER_MINUTE: ${MCP_RATE_PER_MINUTE:-60}
+      # 种子数据默认关闭（不创建默认口令账号）；仅演示环境显式设为 true
+      RAG_SEED_ENABLED: ${RAG_SEED_ENABLED:-false}
+      # 可选：配置后问答生成走真实大模型（OpenAI 兼容），未配置走本地抽取式引擎
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-gpt-4o-mini}
+      # 预留：向量化模型名（当前向量由本地哈希模型生成，切换真实 embedding 时使用）
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-text-embedding-3-small}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080}
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # JRE 镜像无 curl/wget，用 bash TCP 探测端口可达
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8082'"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  rag-pgdata:
+  rag-redisdata:

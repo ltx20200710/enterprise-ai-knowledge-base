@@ -1,0 +1,14 @@
+target/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+coverage/
+src/main/resources/static/
+*.log
+.env
+.env.*
+!/.env.example
+.idea/
+*.iml
+*.tsbuildinfo
+.DS_Store
