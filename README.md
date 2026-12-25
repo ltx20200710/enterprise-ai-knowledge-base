@@ -21,7 +21,7 @@
 - **MCP 工具服务**：JSON-RPC 2.0 over HTTP（Streamable HTTP），`initialize / tools/list / tools/call`，工具 `search_documents`、`get_department_directory`、`get_document_chunk`；API Key / JWT 鉴权、部门权限、参数校验、调用上限、全量审计
 - **Agent 工具层**：LangChain4j `@Tool` 工具注册表，参数校验、单轮调用上限、超时兜底；写操作只引导二次确认，不直接执行
 - **成本治理**：token 用量按用户 / 知识库统计与配额、相同问题缓存（带权限维度）、问答与 MCP 限流
-- **效果评估与消融对比**：47 条主标注集 + 15 条未参与调优的独立留出集（Hold-out Set），支持一键评估与 4 路消融对比（`GET /api/eval/ablation`：纯向量 / 纯 BM25 / 混合 RRF / 混合 RRF+特征重排），实测报告见 `docs/demo/ablation-eval.md`
+- **效果评估与消融对比**：47 条种子标注集（阈值标定）+ **25 条未参与调优的独立留出集（Hold-out Set）**，支持一键评估与 4 路消融对比（`GET /api/eval/ablation`：纯向量 / 纯 BM25 / 混合 RRF / 混合 RRF+特征重排），完整实测报告见 `docs/demo/ablation-eval.md`
 - **管理端**：运营看板（问答量、命中率、token 分布、热门问题）、用户与角色管理、评估、审计日志
 
 | 知识库与文档 | MCP 工具 |
@@ -100,30 +100,30 @@ curl -X POST http://localhost:8082/mcp \
 ## 测试
 
 ```bash
-mvn test                                   # 后端 84 个用例
+mvn test                                   # 后端 85 个用例
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-后端覆盖切分、BM25、余弦、RRF、4 路消融对比与留出集、权限隔离、拒答、引用、MCP 协议与越权、回答反馈闭环与晋升评估集、评估计算、token 统计、文档解析与 `.docx` Zip Bomb 防护、JWT 吊销与多线程并发滑动窗口限流；前端 Vitest 39 个用例。
+后端覆盖切分、BM25、余弦、RRF、4 路消融对比与 25 条独立留出集、权限隔离、拒答、引用、MCP 协议与越权、回答反馈闭环与晋升评估集、评估计算、token 统计、文档解析与 `.docx` Zip Bomb 防护、JWT 吊销、系统组件状态接口与多线程并发滑动窗口限流；前端 Vitest 39 个用例。
 
-### 消融对比与 DeepSeek 真流式实测摘要（完整数据见 `docs/demo/ablation-eval.md`）
+### 消融对比、PGVector+Redis 生产实测与 DeepSeek 真流式摘要（完整数据见 `docs/demo/ablation-eval.md`）
 
 | 数据集与模式 | HitRate | Top1 | MRR | 拒答 Precision | 拒答 Recall |
 |---|---:|---:|---:|---:|---:|
-| 主集(47) · `BM25_ONLY` | 100.0% | 100.0% | 1.000 | 100.0% | 46.2% |
-| 主集(47) · `HYBRID_RRF`（无重排） | 100.0% | 100.0% | 1.000 | 100.0% | 30.8% |
-| 主集(47) · `HYBRID_RRF_RERANK`（默认） | **100.0%** | **100.0%** | **1.000** | **100.0%** | **100.0%** |
-| 留出集(15) · `HYBRID_RRF_RERANK`（未调参） | 66.7% | 66.7% | 0.667 | 66.7% | **100.0%** |
+| 独立留出集(25) · `VECTOR_ONLY` | 80.0% | 66.7% | 0.733 | 75.0% | 90.0% |
+| 独立留出集(25) · `BM25_ONLY` | 100.0% | 100.0% | 1.000 | 100.0% | 30.0% |
+| 独立留出集(25) · `HYBRID_RRF`（无重排） | 100.0% | 100.0% | 1.000 | 100.0% | 20.0% |
+| 独立留出集(25) · `HYBRID_RRF_RERANK`（默认） | **80.0%** | **80.0%** | **0.800** | **76.9%** | **100.0%**（10/10 越权/近域零漏过） |
 
-接入 DeepSeek `deepseek-chat`（OpenAI 兼容）实测 `POST /api/chat/stream`：真实逐 token 推送（23~33 次 token 事件），首字延迟 **TTFT 181~488 ms**，回答准确标注 `[1][2]` 引用；跨部门越权提问在检索阶段 **1 ms 直接拒答**，零越权泄露且不触发外部 LLM 计费。
+- **PGVector + Redis 7.2 全栈 Docker Compose 实测**（4 核 Linux，Run `51783189612`，零降级）：20 并发未命中缓存 **189.1 req/s（P50 92.8ms / P95 145.8ms）**；命中 Redis 权限维度缓存 **328.6 req/s（吞吐 +74%，P95 降至 75.4ms，-48%）**，跨部门提问不串缓存且直接拒答；Redis ZSET Lua 滑动窗口限流与 13 步 MCP 协议全链路通过。
+- **DeepSeek `deepseek-chat` 真流式实测**：`POST /api/chat/stream` 23~33 次逐 token 推送，首字延迟 **TTFT 181~488 ms**（总耗时 366~602 ms），准确标注 `[1][2]` 引用；跨部门越权提问检索阶段 **1 ms 直接拒答**，零越权泄露、零外部模型计费。
 
 ## 已知限制（诚实说明）
 
-- local 模式 embedding 为确定性词袋哈希向量（真实余弦检索，非语义模型），生成为抽取式拼装；配置 `LLM_API_KEY` 后生成走真实大模型，embedding 切换真实模型需同步调整 pgvector 维度并全量重向量化
-- prod 已接线 pgvector 近邻 SQL 召回（带部门权限过滤，失败自动降级内存余弦）与 Redis 问答缓存（失败降级本地 LRU）；完整 prod 中间件链路需在部署机通过 `docker compose` 验证
-- 限流与会话记忆为进程内实现（会话消息落库）；问答缓存 prod 走 Redis、local 走有界 LRU
-- 配置 `LLM_API_KEY` 后 SSE 走 LangChain4j `OpenAiStreamingChatModel` 真实逐 token 流式推送并统计 TTFT；未配置时降级本地抽取式引擎按句分段推送
-- 主标注集 47 条与独立留出集 15 条的差异已客观记录在 `docs/demo/ablation-eval.md`（留出集暴露了词袋哈希向量在多子句同义表达上的保守拒答边界，生产切换语义 Embedding + Cross-Encoder Reranker 可进一步提升）
+- local 模式默认通过 `EmbeddingClient` 降级为确定性 384 维词袋哈希向量（真实余弦检索）；开启 `rag.llm.embedding-enabled=true` 可直接接入 OpenAI 兼容 `/embeddings`（支持 `dimensions=384` Matryoshka 对齐 pgvector）
+- `prod` 全栈（PostgreSQL 16 + pgvector HNSW + Redis 7.2 问答缓存与 ZSET Lua 滑动窗口限流）已通过 Docker Compose 自动化全链路实测验证（零降级，见 `docs/demo/ablation-eval.md` 与 `.github/workflows/prod-benchmark.yml`）
+- 会话历史持久化落库，问答缓存与限流在 `prod` 统一走 Redis（失败自动降级本地实现）
+- 47 条种子集与 **25 条独立留出集**的差异已客观记录在 `docs/demo/ablation-eval.md`（留出集 HitRate 80.0% 客观暴露本地词袋向量在复杂同义表述上的泛化边界，生产开启语义 Embedding + Cross-Encoder Reranker 可进一步提升）
 
 ## 生产演进路线
 
@@ -132,5 +132,5 @@ cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 | 向量与重排序 | local 词袋哈希 384 维 + BM25 + RRF；prod 接线 pgvector HNSW | 切换 `text-embedding-3-small` / `bge-m3` 语义向量 + Cross-Encoder Reranker（如 `bge-reranker`） |
 | 流式输出 | 已接入 `OpenAiStreamingChatModel` 真实逐 token 流式 + TTFT 采集 | 补充工具调用多步流式事件与前端耗时监控大盘 |
 | 权限粒度 | 部门 + 角色级隔离（检索候选集过滤） | 扩展文档级 ACL / 标签矩阵 + 与企业微信/钉钉/OIDC 单点登录同步 |
-| 限流与缓存 | 进程内 `ConcurrentHashMap.compute` 原子滑动窗口；缓存 prod 走 Redis + `SCAN` | 限流迁移 Redis Lua 统一多实例配额，增加语义缓存降低重复 LLM 费用 |
+| 限流与缓存 | `prod` 走 Redis ZSET Lua 滑动窗口限流 + Redis 权限维度缓存（`SCAN` 失效），失败自动降级本地 | 增加语义相似缓存进一步降低重复 LLM 费用 |
 | 可观测性与评测 | 管理看板 + 审计表 + 47 条标注集自动评估 | 接入 OpenTelemetry + Prometheus（Recall@K / Faithfulness / Ragas）与 CI 回归门禁 |
