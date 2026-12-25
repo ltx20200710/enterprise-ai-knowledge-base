@@ -142,10 +142,11 @@ public class EvalService {
     }
 
     /**
-     * 15 条独立留出集（Hold-out Set）：未参与词典/阈值调优，用于客观验证泛化能力与消融对比。
-     * 包含：同义改写(9)、多部门越权(2)、近域/域外拒答(4)。
+     * 25 条独立留出集（Hold-out Set）：严禁参与词典或阈值调优，用于客观验证泛化能力与消融对比。
+     * 包含：口语/同义/跨条款应答(15)、多部门越权(3)、近域/域外拒答(7)。
      */
     public static final List<SeedData.SeedEval> HOLDOUT_CASES = List.of(
+            // 15 条独立应答题（覆盖 HR / IT / PM / FIN / 公开库）
             new SeedData.SeedEval("休年假要提前几天提申请？连休一周找谁批？", "考勤与年假制度", "3 个工作日", false, "HR"),
             new SeedData.SeedEval("请事假一次最多请几天？社保谁交？", "考勤与年假制度", "5 天", false, "HR"),
             new SeedData.SeedEval("加班调休有效期多久？过期作废吗？", "考勤与年假制度", "3 个月", false, "HR"),
@@ -155,12 +156,24 @@ public class EvalService {
             new SeedData.SeedEval("智能协作平台私有化部署最低服务器配置是什么？", "智能协作平台产品手册", "32GB", false, "PM"),
             new SeedData.SeedEval("正式发布窗口在周几几点？出错率超过多少需要回滚？", "产品发布流程", "周四", false, "PM"),
             new SeedData.SeedEval("超过五万元采购需要几家报价？预付款上限比例是多少？", "预算与采购制度", "三家", false, "FIN"),
+            new SeedData.SeedEval("每周最多可以在家远程办公几天？需要提前多久申请？", "VPN与远程办公故障处理", "2 天", false, "IT"),
+            new SeedData.SeedEval("员工离职后企业邮箱里的历史邮件会保留多久？", "账号与设备管理规范", "90 天", false, "IT"),
+            new SeedData.SeedEval("公司绩效打C档会怎么处理？改进期有多长？", "员工培训与晋升制度", "2 个月", false, "HR"),
+            new SeedData.SeedEval("招待客户吃饭人均限额多少？酒水费用能占多大比例？", "报销制度", "300 元", false, "FIN"),
+            new SeedData.SeedEval("需求评审单次最多能评几个？每个讲多久？", "需求评审规范", "10 个", false, "PM"),
+            new SeedData.SeedEval("线上紧急故障走热修复后几天内要补复盘报告？", "产品发布流程", "2 个工作日", false, "PM"),
+            // 3 条跨部门越权拒答题
             new SeedData.SeedEval("绩效S档薪级能调几档？", "薪酬保密制度", null, true, "IT"),
             new SeedData.SeedEval("公司基本工资每月几号发放？", "薪酬保密制度", null, true, "PM"),
+            new SeedData.SeedEval("年度调薪窗口和绩效挂钩规则是什么？", "薪酬保密制度", null, true, "HR"),
+            // 7 条近域/域外拒答题
             new SeedData.SeedEval("公司提供员工宿舍或租房补贴吗？", null, null, true, "HR"),
             new SeedData.SeedEval("差旅途中生病住院的医药费怎么报销？", null, null, true, "FIN"),
             new SeedData.SeedEval("内网 GitLab 代码库单文件大小限制是多少？", null, null, true, "IT"),
-            new SeedData.SeedEval("公司今年计划赴港上市吗？", null, null, true, "PM")
+            new SeedData.SeedEval("公司今年计划赴港上市吗？", null, null, true, "PM"),
+            new SeedData.SeedEval("员工体检医院名单和家属免费名额怎么预约？", null, null, true, "HR"),
+            new SeedData.SeedEval("公司班车晚班发车时间表和停靠站点有哪些？", null, null, true, "PM"),
+            new SeedData.SeedEval("申请企业信用卡副卡的年费和额度标准是多少？", null, null, true, "FIN")
     );
 
     /**

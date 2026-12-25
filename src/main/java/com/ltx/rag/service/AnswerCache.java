@@ -115,6 +115,8 @@ public class AnswerCache {
         synchronized (local) { return local.size(); }
     }
 
+    public String mode() { return redis() != null ? "redis-scan" : "local-lru"; }
+
     private volatile boolean redisMissingWarned = false;
 
     private StringRedisTemplate redis() {

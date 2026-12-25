@@ -1,0 +1,142 @@
+name: Prod Stack Benchmark (PGVector + Redis)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  prod-benchmark:
+    name: Docker Compose 全栈实测（PostgreSQL 16 + pgvector + Redis 7）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 生成临时强密钥 .env 并启动全栈 Docker Compose（含演示种子）
+        run: |
+          cat > .env << 'EOF'
+          DB_NAME=enterprise_rag
+          DB_USERNAME=rag
+          DB_PASSWORD=BenchPgPass2026!#99
+          REDIS_PASSWORD=BenchRedisPass2026!#99
+          JWT_SECRET=bench-rag-prod-jwt-secret-key-2026-at-least-32-chars-ok
+          RAG_SEED_ENABLED=true
+          CHAT_RATE_PER_MINUTE=1000
+          MCP_RATE_PER_MINUTE=1000
+          CORS_ALLOWED_ORIGINS=http://localhost:8082,http://127.0.0.1:8082
+          EOF
+          docker compose up -d --build
+
+      - name: 等待应用就绪并验证 pgvector + Redis 缓存 + Redis 滑动窗口限流全部零降级
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8082/api/health | grep -q '"UP"'; then
+              echo "RAG App is UP!"
+              break
+            fi
+            sleep 2
+          done
+
+          ADMIN_TOKEN=$(curl -fsS -X POST http://127.0.0.1:8082/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"admin123"}' \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['token'])")
+
+          echo "=== /api/admin/system ==="
+          SYS=$(curl -fsS http://127.0.0.1:8082/api/admin/system -H "Authorization: Bearer $ADMIN_TOKEN")
+          echo "$SYS"
+          echo "$SYS" | grep -q '"pgvector":true'
+          echo "$SYS" | grep -q '"answerCacheMode":"redis-scan"'
+          echo "$SYS" | grep -q '"rateLimiterMode":"redis-lua-sliding"'
+
+          echo "=== 验证 PostgreSQL chunks.embedding_vector 真实写入 ==="
+          docker compose exec -T postgres psql -U rag -d enterprise_rag \
+            -c "SELECT COUNT(*) AS total_chunks, COUNT(embedding_vector) AS pgvector_chunks FROM chunks;"
+
+      - name: 运行 13 步 MCP 协议实测、47+25 四路消融评测与 PGVector+Redis 并发压测
+        run: |
+          echo "=== [1] MCP 13 步全链路实测 ==="
+          python3 scripts/mcp_client.py http://127.0.0.1:8082
+
+          echo "=== [2] 47 主集 + 25 独立留出集 4 路消融评测 + 权限维度 Redis 缓存 + 并发问答压测 ==="
+          python3 - << 'PYEOF'
+          import concurrent.futures, json, statistics, time, urllib.request
+
+          BASE = "http://127.0.0.1:8082"
+
+          def api(method, path, token=None, body=None):
+              req = urllib.request.Request(BASE + path, method=method)
+              req.add_header("Content-Type", "application/json")
+              if token:
+                  req.add_header("Authorization", "Bearer " + token)
+              data = json.dumps(body).encode("utf-8") if body is not None else None
+              t0 = time.perf_counter()
+              with urllib.request.urlopen(req, data=data, timeout=30) as resp:
+                  return json.loads(resp.read().decode("utf-8")), (time.perf_counter() - t0) * 1000
+
+          admin = api("POST", "/api/auth/login", body={"username": "admin", "password": "admin123"})[0]["data"]["token"]
+          lisi = api("POST", "/api/auth/login", body={"username": "lisi", "password": "user123"})[0]["data"]["token"]
+          wang = api("POST", "/api/auth/login", body={"username": "wangwu", "password": "user123"})[0]["data"]["token"]
+
+          ablation, abl_ms = api("GET", "/api/eval/ablation", token=admin)
+          print(f"=== ABLATION ({abl_ms:.1f}ms) ===")
+          print(json.dumps(ablation["data"], ensure_ascii=False, indent=2))
+
+          # 权限维度 Redis 缓存实测：财务 lisi 两次提问 vs IT wangwu 同问题跨部门拒答
+          q = "工资啥时候发？年终奖呢？"
+          r1, m1 = api("POST", "/api/chat/ask", lisi, {"question": q})
+          r2, m2 = api("POST", "/api/chat/ask", lisi, {"question": q})
+          r3, m3 = api("POST", "/api/chat/ask", wang, {"question": q})
+          print("=== PERMISSION CACHE CHECK ===")
+          print(f"fin_1st: cached={r1['data']['cached']} refused={r1['data']['refused']} cites={len(r1['data']['citations'])} ms={m1:.1f}")
+          print(f"fin_2nd: cached={r2['data']['cached']} refused={r2['data']['refused']} cites={len(r2['data']['citations'])} ms={m2:.1f}")
+          print(f"it_cross_dept: cached={r3['data']['cached']} refused={r3['data']['refused']} cites={len(r3['data']['citations'])} ms={m3:.1f}")
+          assert not r1["data"]["cached"] and not r1["data"]["refused"]
+          assert r2["data"]["cached"] and not r2["data"]["refused"]
+          assert not r3["data"]["cached"] and r3["data"]["refused"]
+
+          # 并发问答压测（PG + pgvector <=> SQL + Redis 缓存与滑窗限流）：20 并发 × 100 请求（不重复问题测真实 pgvector 召回）
+          questions = [
+              "年假有多少天？", "出差住宿一线城市标准是多少？", "VPN 网关地址是什么？",
+              "办公电脑坏了能借备用机吗？", "正式发布窗口在周几？", "采购 50 万以上谁审批？",
+              "忘记打卡怎么补卡？", "试用期工资是多少？", "会议纪要多久发？", "跨年发票能报销吗？",
+          ]
+          def bench_query(i):
+              qs = f"{questions[i % len(questions)]}（查询编号{i}）"
+              _, ms = api("POST", "/api/chat/ask", admin, {"question": qs})
+              return ms
+
+          t0 = time.perf_counter()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+              lats = sorted(pool.map(bench_query, range(100)))
+          wall = time.perf_counter() - t0
+          p50 = lats[49]
+          p95 = lats[94]
+          print(f"=== PGVECTOR+REDIS CONCURRENT BENCH (20 conc, 100 uncached reqs) ===")
+          print(f"wall={wall:.2f}s qps={100/wall:.1f} req/s p50={p50:.1f}ms p95={p95:.1f}ms max={lats[-1]:.1f}ms")
+
+          # 缓存命中并发压测（20 并发 × 100 请求命中 Redis 缓存）
+          api("POST", "/api/chat/ask", lisi, {"question": "出差住宿标准是多少？"})
+          t1 = time.perf_counter()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+              clats = sorted(pool.map(lambda _: api("POST", "/api/chat/ask", lisi, {"question": "出差住宿标准是多少？"})[1], range(100)))
+          cwall = time.perf_counter() - t1
+          print(f"=== REDIS CACHE HIT CONCURRENT BENCH (20 conc, 100 cached reqs) ===")
+          print(f"wall={cwall:.2f}s qps={100/cwall:.1f} req/s p50={clats[49]:.1f}ms p95={clats[94]:.1f}ms")
+          PYEOF
+
+          echo "=== 检查 Redis 真实 Key（问答缓存 + 滑窗限流）与后端零降级日志 ==="
+          docker compose exec -T redis redis-cli -a 'BenchRedisPass2026!#99' --no-auth-warning KEYS 'rag:*' | head -n 30
+          if docker compose logs backend | grep -q "降级为内存余弦"; then
+            echo "ERROR: pgvector fell back to in-memory cosine!"
+            exit 1
+          fi
+          echo "PGVector SQL zero-fallback verified!"
+
+      - name: 失败时输出容器日志排查
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail=120 backend
+
+      - name: 清理容器
+        if: always()
+        run: docker compose down -v

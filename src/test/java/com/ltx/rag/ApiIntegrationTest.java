@@ -552,8 +552,24 @@ class ApiIntegrationTest {
                 .andExpect(status().isOk()).andReturn();
         JsonNode d = json(r).get("data");
         assertTrue(d.get("mainSetSize").asInt() >= 47);
-        assertEquals(15, d.get("holdoutSetSize").asInt());
+        assertEquals(25, d.get("holdoutSetSize").asInt());
         assertEquals(4, d.get("mainSet").size());
         assertEquals(4, d.get("holdoutSet").size());
+    }
+
+    @Test
+    void adminSystemEndpointRequiresSysAdminAndReportsModes() throws Exception {
+        String user = login("zhangsan", "user123");
+        mvc.perform(get("/api/admin/system").header("Authorization", "Bearer " + user))
+                .andExpect(status().isForbidden());
+
+        String admin = login("admin", "admin123");
+        MvcResult r = mvc.perform(get("/api/admin/system").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode d = json(r).get("data");
+        assertEquals("UP", d.get("status").asText());
+        assertEquals("local-lru", d.get("answerCacheMode").asText());
+        assertEquals("local-atomic", d.get("rateLimiterMode").asText());
+        assertEquals("hash-384", d.get("embeddingMode").asText());
     }
 }

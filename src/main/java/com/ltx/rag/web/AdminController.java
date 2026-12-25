@@ -23,11 +23,23 @@ public class AdminController {
     private final RagRepository repo;
     private final EvalService eval;
     private final long quota;
+    private final com.ltx.rag.service.AnswerCache answerCache;
+    private final com.ltx.rag.service.RateLimiter rateLimiter;
+    private final com.ltx.rag.core.EmbeddingClient embeddingClient;
+    private final com.ltx.rag.core.AnswerEngine answerEngine;
 
     public AdminController(RagRepository repo, EvalService eval,
+                           com.ltx.rag.service.AnswerCache answerCache,
+                           com.ltx.rag.service.RateLimiter rateLimiter,
+                           com.ltx.rag.core.EmbeddingClient embeddingClient,
+                           com.ltx.rag.core.AnswerEngine answerEngine,
                            @Value("${rag.quota.monthly-tokens:200000}") long quota) {
         this.repo = repo;
         this.eval = eval;
+        this.answerCache = answerCache;
+        this.rateLimiter = rateLimiter;
+        this.embeddingClient = embeddingClient;
+        this.answerEngine = answerEngine;
         this.quota = quota;
     }
 
@@ -37,6 +49,20 @@ public class AdminController {
     @GetMapping("/health")
     public Api.Response<Map<String, Object>> health() {
         return Api.ok(Map.of("status", "UP"));
+    }
+
+    /** 运行时组件模式（仅系统管理员可见）：供运维与全栈验证确认 pgvector / Redis 缓存 / 限流零降级。 */
+    @GetMapping("/admin/system")
+    public Api.Response<Map<String, Object>> system(HttpServletRequest req) {
+        requireSysAdmin(req);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("status", "UP");
+        m.put("pgvector", repo.pgvectorEnabled());
+        m.put("answerCacheMode", answerCache.mode());
+        m.put("rateLimiterMode", rateLimiter.mode());
+        m.put("embeddingMode", embeddingClient.mode());
+        m.put("llmConfigured", answerEngine.llmConfigured());
+        return Api.ok(m);
     }
 
     @GetMapping("/admin/dashboard")

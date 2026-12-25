@@ -38,6 +38,8 @@ public class IngestionService {
     private final ExecutorService executor;
     private final TransactionTemplate tx;
     private final AnswerCache answerCache;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ltx.rag.core.EmbeddingClient embeddingClient;
 
     public IngestionService(RagRepository repo, HybridRetriever retriever,
                             @Qualifier("ingestionExecutor") ExecutorService executor,
@@ -106,7 +108,9 @@ public class IngestionService {
                 String section = Chunker.truncateSection(piece.section());
                 String indexText = QueryPreprocessor.normalize(
                         doc.title() + " " + (section == null ? "" : section) + " " + piece.content());
-                float[] vector = HashEmbedding.embed(indexText);
+                float[] vector = embeddingClient != null
+                        ? embeddingClient.embedDocument(indexText)
+                        : HashEmbedding.embed(indexText);
                 prepared.add(new PreparedChunk(i, section, piece.content(),
                         TokenEstimator.estimate(piece.content()), RagRepository.formatEmbedding(vector)));
                 if ((i + 1) % progressStep == 0 && i + 1 < pieces.size()) {

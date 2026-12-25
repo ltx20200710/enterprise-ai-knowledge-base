@@ -10,6 +10,10 @@ spring:
     username: ${DB_USERNAME:rag}
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:24}
+      minimum-idle: ${DB_POOL_MIN_IDLE:6}
+      connection-timeout: 5000
   sql:
     init:
       mode: never
@@ -27,4 +31,6 @@ rag:
   retrieval:
     pgvector: true
   cache:
+    redis: true
+  rate:
     redis: true

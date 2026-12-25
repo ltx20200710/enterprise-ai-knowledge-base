@@ -52,9 +52,18 @@ public class HybridRetriever {
     }
 
     private final RagRepository repo;
+    private final EmbeddingClient embeddingClient;
     private volatile Snapshot snapshot = Snapshot.empty();
 
-    public HybridRetriever(RagRepository repo) { this.repo = repo; }
+    public HybridRetriever(RagRepository repo) {
+        this(repo, new EmbeddingClient());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public HybridRetriever(RagRepository repo, EmbeddingClient embeddingClient) {
+        this.repo = repo;
+        this.embeddingClient = embeddingClient == null ? new EmbeddingClient() : embeddingClient;
+    }
 
     /** 索引文本：标题+章节+正文，归一化（繁简/中文数字）后分词，与查询侧口径一致。 */
     static String indexText(String docTitle, Chunk chunk) {
@@ -137,7 +146,7 @@ public class HybridRetriever {
         QueryPreprocessor.Prepared prepared = QueryPreprocessor.prepare(query);
         Map<String, Double> qWeights = prepared.tokenWeights();
         if (qWeights.isEmpty()) return List.of();
-        float[] qv = HashEmbedding.embedWeighted(qWeights);
+        float[] qv = embeddingClient.embedQuery(query, qWeights);
 
         Map<Long, Double> cos = new HashMap<>();
         List<Long> byCos = List.of();
