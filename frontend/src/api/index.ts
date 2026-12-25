@@ -68,6 +68,11 @@ export const chatApi = {
   messages: (sessionId: number) => get<ChatMessageRecord[]>(`/chat/sessions/${sessionId}/messages`),
   removeSession: (sessionId: number) => del<void>(`/chat/sessions/${sessionId}`),
   ask: (body: { question: string; sessionId?: number; kbId?: number }) => post<AskResult>('/chat/ask', body),
+  feedback: (messageId: number, rating: 'UP' | 'DOWN', comment?: string) =>
+    post<{ id: number; messageId: number; rating: string; status: string }>(
+      `/chat/messages/${messageId}/feedback`,
+      { rating, comment },
+    ),
 }
 
 /**

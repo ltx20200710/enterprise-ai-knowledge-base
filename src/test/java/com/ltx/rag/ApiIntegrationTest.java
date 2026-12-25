@@ -497,4 +497,63 @@ class ApiIntegrationTest {
         assertTrue(data.get(0).has("permission") && data.get(0).has("callCount")
                 && data.get(0).has("inputSchema"));
     }
+
+    @Test
+    void feedbackLifecycleAndPromoteToEval() throws Exception {
+        String zhang = login("zhangsan", "user123");
+        String wang = login("wangwu", "user123");
+        String admin = login("admin", "admin123");
+
+        // 张三发起问答获得 assistant messageId
+        MvcResult askRes = mvc.perform(post("/api/chat/ask").header("Authorization", "Bearer " + zhang)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("question", "产品发布灰度比例是多少？"))))
+                .andExpect(status().isOk()).andReturn();
+        long msgId = json(askRes).get("data").get("messageId").asLong();
+        assertTrue(msgId > 0);
+
+        // 王五越权给张三的消息提交反馈 -> 404
+        mvc.perform(post("/api/chat/messages/" + msgId + "/feedback").header("Authorization", "Bearer " + wang)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("rating", "DOWN", "comment", "越权"))))
+                .andExpect(status().isNotFound());
+
+        // 张三提交点踩与纠错意见
+        MvcResult fbRes = mvc.perform(post("/api/chat/messages/" + msgId + "/feedback")
+                        .header("Authorization", "Bearer " + zhang)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("rating", "DOWN", "comment", "希望补充回滚阈值"))))
+                .andExpect(status().isOk()).andReturn();
+        long fbId = json(fbRes).get("data").get("id").asLong();
+
+        // 非管理员查看反馈列表 -> 403
+        mvc.perform(get("/api/admin/feedback").header("Authorization", "Bearer " + zhang))
+                .andExpect(status().isForbidden());
+
+        // 管理员查看反馈列表并一键晋升为 eval_cases
+        MvcResult listRes = mvc.perform(get("/api/admin/feedback").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn();
+        assertTrue(json(listRes).get("data").get("downCount").asLong() >= 1);
+
+        MvcResult promoteRes = mvc.perform(post("/api/admin/feedback/" + fbId + "/promote")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "expectedDocTitle", "产品发布流程", "expectedKeywords", "5%,1%", "shouldRefuse", false))))
+                .andExpect(status().isOk()).andReturn();
+        assertEquals("PROMOTED", json(promoteRes).get("data").get("status").asText());
+        assertTrue(json(promoteRes).get("data").get("evalCaseId").asLong() > 0);
+    }
+
+    @Test
+    void ablationEvalCoversAllModesAndHoldout() throws Exception {
+        String admin = login("admin", "admin123");
+        MvcResult r = mvc.perform(get("/api/eval/ablation").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode d = json(r).get("data");
+        assertTrue(d.get("mainSetSize").asInt() >= 47);
+        assertEquals(15, d.get("holdoutSetSize").asInt());
+        assertEquals(4, d.get("mainSet").size());
+        assertEquals(4, d.get("holdoutSet").size());
+    }
 }

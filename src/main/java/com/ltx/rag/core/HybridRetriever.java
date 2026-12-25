@@ -37,6 +37,9 @@ public class HybridRetriever {
 
     public record Hit(Chunk chunk, String docTitle, double score, double cosine, double bm25) {}
 
+    /** 检索模式：生产默认 HYBRID_RRF_RERANK，其余模式供消融对比评测验证各模块贡献。 */
+    public enum Mode { VECTOR_ONLY, BM25_ONLY, HYBRID_RRF, HYBRID_RRF_RERANK }
+
     /** 索引快照：全部字段构建完成后一次发布，查询侧只读。 */
     private record Snapshot(List<Chunk> chunks, Bm25Index bm25,
                             Map<Long, String> docTitles, Map<Long, Long> docKb,
@@ -113,6 +116,12 @@ public class HybridRetriever {
      * 返回按重排序分降序的命中，score 为归一化相关度（约 0~1），供拒答阈值判断与引用展示。
      */
     public List<Hit> search(User user, String query, Long kbId, int topK) {
+        return search(user, query, kbId, topK, Mode.HYBRID_RRF_RERANK);
+    }
+
+    /** 支持指定召回模式的检索入口（用于消融评测对比：纯向量 / 纯 BM25 / 混合 RRF / 混合 RRF + 特征重排）。 */
+    public List<Hit> search(User user, String query, Long kbId, int topK, Mode mode) {
+        Mode effectiveMode = mode == null ? Mode.HYBRID_RRF_RERANK : mode;
         Set<Long> allowed = accessibleKbIds(user);
         if (kbId != null) allowed.retainAll(Set.of(kbId));
         if (allowed.isEmpty() || query == null || query.isBlank()) return List.of();
@@ -131,17 +140,18 @@ public class HybridRetriever {
         float[] qv = HashEmbedding.embedWeighted(qWeights);
 
         Map<Long, Double> cos = new HashMap<>();
-        List<Long> byCos;
-        if (repo.pgvectorEnabled()) {
-            byCos = pgvectorRank(allowed, qv, cos);
-            if (byCos == null) { // SQL 失败已 warn，降级内存余弦
+        List<Long> byCos = List.of();
+        if (effectiveMode != Mode.BM25_ONLY) {
+            if (repo.pgvectorEnabled()) {
+                byCos = pgvectorRank(allowed, qv, cos);
+                if (byCos == null) byCos = memoryCosineRank(candidates, qv, cos);
+            } else {
                 byCos = memoryCosineRank(candidates, qv, cos);
             }
-        } else {
-            byCos = memoryCosineRank(candidates, qv, cos);
         }
-        Map<Long, Double> bm = snap.bm25().searchWeighted(qWeights);
-        List<Long> byBm = rankDesc(candidates, bm);
+        Map<Long, Double> bm = effectiveMode == Mode.VECTOR_ONLY
+                ? Map.of() : snap.bm25().searchWeighted(qWeights);
+        List<Long> byBm = effectiveMode == Mode.VECTOR_ONLY ? List.of() : rankDesc(candidates, bm);
 
         Map<Long, Double> rrf = new HashMap<>();
         // 余弦 <=0 的分块不计 RRF：无关分块不应靠向量排名白拿融合分
@@ -155,20 +165,34 @@ public class HybridRetriever {
 
         double totalWeight = qWeights.values().stream().mapToDouble(Double::doubleValue).sum();
         double maxRrf = rrf.values().stream().mapToDouble(Double::doubleValue).max().orElse(1);
+        double maxBm = bm.values().stream().mapToDouble(Double::doubleValue).max().orElse(1);
         List<Hit> hits = new ArrayList<>();
         for (Chunk c : candidates) {
-            double r = rrf.getOrDefault(c.id(), 0.0) / maxRrf;               // 0~1 融合分
-            double coverage = weightedCoverage(qWeights, totalWeight,
-                    snap.chunkTokens().getOrDefault(c.id(), Set.of()));      // 预计算 token 集
+            double cCos = Math.max(0, cos.getOrDefault(c.id(), 0.0));
+            double cBm = bm.getOrDefault(c.id(), 0.0);
             String title = snap.docTitles().getOrDefault(c.documentId(), "");
-            double titleHit = weightedOverlap(qWeights, totalWeight,
-                    snap.titleTokens().getOrDefault(c.documentId(), Set.of()));
-            double sectionHit = weightedOverlap(qWeights, totalWeight,
-                    snap.sectionTokens().getOrDefault(c.id(), Set.of()));
-            double relevance = 0.45 * Math.max(0, cos.getOrDefault(c.id(), 0.0))
-                    + 0.35 * coverage + 0.10 * titleHit + 0.10 * sectionHit;
-            double score = 0.55 * relevance + 0.45 * r * Math.max(relevance, 0.05);
-            hits.add(new Hit(c, title, round(score), cos.getOrDefault(c.id(), 0.0), bm.getOrDefault(c.id(), 0.0)));
+            double score;
+            if (effectiveMode == Mode.VECTOR_ONLY) {
+                score = cCos;
+            } else if (effectiveMode == Mode.BM25_ONLY) {
+                score = cBm <= 0 ? 0.0 : Math.min(1.0, (cBm / Math.max(maxBm, 1.0)) * (1.0 - Math.exp(-cBm / 2.5)));
+            } else if (effectiveMode == Mode.HYBRID_RRF) {
+                double r = rrf.getOrDefault(c.id(), 0.0) / maxRrf;
+                double base = Math.max(cCos, cBm <= 0 ? 0.0 : (1.0 - Math.exp(-cBm / 3.0)) * 0.5);
+                score = r * Math.max(base, 0.05);
+            } else {
+                double r = rrf.getOrDefault(c.id(), 0.0) / maxRrf;               // 0~1 融合分
+                double coverage = weightedCoverage(qWeights, totalWeight,
+                        snap.chunkTokens().getOrDefault(c.id(), Set.of()));      // 预计算 token 集
+                double titleHit = weightedOverlap(qWeights, totalWeight,
+                        snap.titleTokens().getOrDefault(c.documentId(), Set.of()));
+                double sectionHit = weightedOverlap(qWeights, totalWeight,
+                        snap.sectionTokens().getOrDefault(c.id(), Set.of()));
+                double relevance = 0.45 * cCos
+                        + 0.35 * coverage + 0.10 * titleHit + 0.10 * sectionHit;
+                score = 0.55 * relevance + 0.45 * r * Math.max(relevance, 0.05);
+            }
+            hits.add(new Hit(c, title, round(score), cos.getOrDefault(c.id(), 0.0), cBm));
         }
         hits.sort(Comparator.comparingDouble(Hit::score).reversed());
         return hits.subList(0, Math.min(topK, hits.size()));

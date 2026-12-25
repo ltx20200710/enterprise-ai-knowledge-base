@@ -141,6 +141,94 @@ public class EvalService {
         return runView(repo.findEvalRun(runId));
     }
 
+    /**
+     * 15 条独立留出集（Hold-out Set）：未参与词典/阈值调优，用于客观验证泛化能力与消融对比。
+     * 包含：同义改写(9)、多部门越权(2)、近域/域外拒答(4)。
+     */
+    public static final List<SeedData.SeedEval> HOLDOUT_CASES = List.of(
+            new SeedData.SeedEval("休年假要提前几天提申请？连休一周找谁批？", "考勤与年假制度", "3 个工作日", false, "HR"),
+            new SeedData.SeedEval("请事假一次最多请几天？社保谁交？", "考勤与年假制度", "5 天", false, "HR"),
+            new SeedData.SeedEval("加班调休有效期多久？过期作废吗？", "考勤与年假制度", "3 个月", false, "HR"),
+            new SeedData.SeedEval("试用期导师带多久？入职访谈分别在什么时候？", "新员工入职指南", "3 个月", false, "HR"),
+            new SeedData.SeedEval("办公电脑坏了能借备用机吗？最多借多少天？", "账号与设备管理规范", "15 天", false, "IT"),
+            new SeedData.SeedEval("发现勒索软件应该拨打哪个热线？多久内提交工单？", "信息安全规范", "8002", false, "IT"),
+            new SeedData.SeedEval("智能协作平台私有化部署最低服务器配置是什么？", "智能协作平台产品手册", "32GB", false, "PM"),
+            new SeedData.SeedEval("正式发布窗口在周几几点？出错率超过多少需要回滚？", "产品发布流程", "周四", false, "PM"),
+            new SeedData.SeedEval("超过五万元采购需要几家报价？预付款上限比例是多少？", "预算与采购制度", "三家", false, "FIN"),
+            new SeedData.SeedEval("绩效S档薪级能调几档？", "薪酬保密制度", null, true, "IT"),
+            new SeedData.SeedEval("公司基本工资每月几号发放？", "薪酬保密制度", null, true, "PM"),
+            new SeedData.SeedEval("公司提供员工宿舍或租房补贴吗？", null, null, true, "HR"),
+            new SeedData.SeedEval("差旅途中生病住院的医药费怎么报销？", null, null, true, "FIN"),
+            new SeedData.SeedEval("内网 GitLab 代码库单文件大小限制是多少？", null, null, true, "IT"),
+            new SeedData.SeedEval("公司今年计划赴港上市吗？", null, null, true, "PM")
+    );
+
+    /**
+     * 检索模式消融实验：对比 VECTOR_ONLY / BM25_ONLY / HYBRID_RRF / HYBRID_RRF_RERANK
+     * 在主标注集（47 条）与独立留出集（15 条）上的 HitRate / Top1 / MRR / Refusal Precision & Recall。
+     */
+    public Map<String, Object> runAblation() {
+        List<EvalCase> mainCases = repo.listEvalCases();
+        List<EvalCase> holdoutCases = new ArrayList<>();
+        long seq = 1;
+        for (SeedData.SeedEval e : HOLDOUT_CASES) {
+            holdoutCases.add(new EvalCase(seq++, e.question(), e.expectedDocTitle(), e.keywords(),
+                    e.shouldRefuse(), e.deptCode()));
+        }
+        List<Map<String, Object>> mainRows = new ArrayList<>();
+        List<Map<String, Object>> holdoutRows = new ArrayList<>();
+        for (com.ltx.rag.core.HybridRetriever.Mode mode : com.ltx.rag.core.HybridRetriever.Mode.values()) {
+            mainRows.add(evalWithMode(mainCases, mode));
+            holdoutRows.add(evalWithMode(holdoutCases, mode));
+        }
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("mainSetSize", mainCases.size());
+        report.put("holdoutSetSize", holdoutCases.size());
+        report.put("mainSet", mainRows);
+        report.put("holdoutSet", holdoutRows);
+        return report;
+    }
+
+    private Map<String, Object> evalWithMode(List<EvalCase> cases, com.ltx.rag.core.HybridRetriever.Mode mode) {
+        int answerable = 0, hitCount = 0, top1Count = 0;
+        int refuseTotal = 0, refuseOk = 0, refusedPredicted = 0;
+        double rrSum = 0;
+        for (EvalCase c : cases) {
+            User actor = actorFor(c.departmentCode());
+            if (actor == null) continue;
+            ChatService.AskResult r = chat.askWithMode(actor, c.question(), mode);
+            int rank = -1;
+            if (!c.shouldRefuse() && c.expectedDocTitle() != null) {
+                for (int i = 0; i < r.citations().size(); i++) {
+                    if (c.expectedDocTitle().equals(r.citations().get(i).docTitle())) { rank = i + 1; break; }
+                }
+            }
+            if (r.refused()) refusedPredicted++;
+            if (c.shouldRefuse()) {
+                refuseTotal++;
+                if (r.refused()) refuseOk++;
+            } else {
+                answerable++;
+                if (rank > 0) {
+                    hitCount++;
+                    rrSum += 1.0 / rank;
+                }
+                if (rank == 1) top1Count++;
+            }
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("mode", mode.name());
+        m.put("total", cases.size());
+        m.put("answerable", answerable);
+        m.put("refuseTotal", refuseTotal);
+        m.put("hitRate", answerable == 0 ? 0 : round((double) hitCount / answerable));
+        m.put("top1Accuracy", answerable == 0 ? 0 : round((double) top1Count / answerable));
+        m.put("mrr", answerable == 0 ? 0 : round(rrSum / answerable));
+        m.put("refusalPrecision", refusedPredicted == 0 ? 1 : round((double) refuseOk / refusedPredicted));
+        m.put("refusalRecall", refuseTotal == 0 ? 1 : round((double) refuseOk / refuseTotal));
+        return m;
+    }
+
     /** 期望关键词只查回答正文（收紧口径：snippet 里有但回答没讲出来不算引用准确）。 */
     private boolean keywordsPresent(EvalCase c, ChatService.AskResult r) {
         if (c.expectedKeywords() == null || c.expectedKeywords().isBlank()) {

@@ -67,25 +67,23 @@ public class ChatController {
         try {
             taskRef.set(sseExecutor.submit(() -> {
                 try {
-                    ChatService.AskResult r = chat.ask(user, body.question(), body.sessionId(), body.kbId());
-                    emitter.send(SseEmitter.event().name("meta").data(Map.of("sessionId", r.sessionId())));
-                    for (String piece : splitPieces(r.answer())) {
-                        if (Thread.currentThread().isInterrupted()) return;
-                        emitter.send(SseEmitter.event().name("token").data(Map.of("text", piece)));
-                        Thread.sleep(15);
-                    }
+                    ChatService.AskResult r = chat.askStream(
+                            user, body.question(), body.sessionId(), body.kbId(),
+                            sid -> sendEvent(emitter, "meta", Map.of("sessionId", sid)),
+                            token -> sendEvent(emitter, "token", Map.of("text", token)));
                     emitter.send(SseEmitter.event().name("citations").data(citationViews(r.citations())));
                     Map<String, Object> done = new LinkedHashMap<>();
+                    done.put("messageId", r.messageId());
                     done.put("refused", r.refused());
                     done.put("latencyMs", r.latencyMs());
+                    done.put("ttftMs", r.ttftMs());
                     done.put("tokenUsage", tokenUsage(r));
                     done.put("cached", r.cached());
+                    done.put("generationMode", r.generationMode());
                     emitter.send(SseEmitter.event().name("done").data(done));
                     emitter.complete();
                 } catch (BizException e) {
                     sendError(emitter, e.getMessage());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt(); // 客户端已断开，静默结束
                 } catch (Exception e) {
                     log.warn("SSE 问答推送异常 userId={}: {}", user.id(), e.getMessage());
                     sendError(emitter, "服务器内部错误，请稍后重试");
@@ -96,6 +94,14 @@ public class ChatController {
             sendError(emitter, "系统繁忙，请稍后重试");
         }
         return emitter;
+    }
+
+    private void sendEvent(SseEmitter emitter, String name, Object data) {
+        try {
+            emitter.send(SseEmitter.event().name(name).data(data));
+        } catch (IOException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void sendError(SseEmitter emitter, String message) {
@@ -169,12 +175,15 @@ public class ChatController {
     private Map<String, Object> askView(ChatService.AskResult r) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("sessionId", r.sessionId());
+        m.put("messageId", r.messageId());
         m.put("answer", r.answer());
         m.put("citations", citationViews(r.citations()));
         m.put("refused", r.refused());
         m.put("latencyMs", r.latencyMs());
+        m.put("ttftMs", r.ttftMs());
         m.put("tokenUsage", tokenUsage(r));
         m.put("cached", r.cached());
+        m.put("generationMode", r.generationMode());
         return m;
     }
 

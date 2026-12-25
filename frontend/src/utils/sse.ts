@@ -81,10 +81,13 @@ function toChatEvent(eventName: string, data: unknown): ChatStreamEvent | null {
       }
       return {
         type: 'done',
+        ...(typeof d.messageId === 'number' ? { messageId: d.messageId } : {}),
         refused: d.refused === true,
         latencyMs: Number(d.latencyMs) || 0,
+        ...(typeof d.ttftMs === 'number' ? { ttftMs: d.ttftMs } : {}),
         tokenUsage,
         cached: d.cached === true,
+        ...(typeof d.generationMode === 'string' ? { generationMode: d.generationMode } : {}),
       }
     }
     case 'error': {

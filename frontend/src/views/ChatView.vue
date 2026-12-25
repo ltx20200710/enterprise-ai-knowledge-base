@@ -19,6 +19,7 @@ const auth = useAuthStore()
 
 interface UiMessage {
   key: string
+  messageId: number | null
   role: 'user' | 'assistant'
   content: string
   /** 对应原问题（失败重试/回填用） */
@@ -29,8 +30,10 @@ interface UiMessage {
   stopped: boolean
   error: string
   latencyMs: number | null
+  ttftMs: number | null
   tokenUsage: TokenUsage | null
   cached: boolean
+  feedback: 'UP' | 'DOWN' | null
   highlightCite: number
 }
 
@@ -87,6 +90,7 @@ function newMessage(partial: Partial<UiMessage> & Pick<UiMessage, 'role' | 'cont
   msgSeq += 1
   return {
     key: `m${msgSeq}`,
+    messageId: null,
     question: '',
     citations: [],
     refused: false,
@@ -94,8 +98,10 @@ function newMessage(partial: Partial<UiMessage> & Pick<UiMessage, 'role' | 'cont
     stopped: false,
     error: '',
     latencyMs: null,
+    ttftMs: null,
     tokenUsage: null,
     cached: false,
+    feedback: null,
     highlightCite: 0,
     ...partial,
   }
@@ -181,11 +187,13 @@ async function openSession(session: ChatSession): Promise<void> {
     const records = await chatApi.messages(session.id)
     let lastQuestion = ''
     messages.value = records.map((r) => {
-      if (r.role === 'USER') lastQuestion = r.content
+      const isUser = r.role.toLowerCase() === 'user'
+      if (isUser) lastQuestion = r.content
       return newMessage({
-        role: r.role === 'USER' ? 'user' : 'assistant',
+        messageId: r.id,
+        role: isUser ? 'user' : 'assistant',
         content: r.content,
-        question: r.role === 'USER' ? r.content : lastQuestion,
+        question: isUser ? r.content : lastQuestion,
         citations: r.citations ?? [],
         refused: r.refused,
         latencyMs: r.latencyMs ?? null,
@@ -254,8 +262,10 @@ async function send(question?: string): Promise<void> {
             assistant.citations = ev.citations
             break
           case 'done':
+            if (typeof ev.messageId === 'number' && ev.messageId > 0) assistant.messageId = ev.messageId
             assistant.refused = ev.refused
             assistant.latencyMs = ev.latencyMs
+            assistant.ttftMs = ev.ttftMs ?? null
             assistant.tokenUsage = ev.tokenUsage
             assistant.cached = ev.cached
             break
@@ -306,6 +316,17 @@ function retryMessage(msg: UiMessage): void {
 
 function refillInput(msg: UiMessage): void {
   input.value = msg.question
+}
+
+async function submitFeedback(msg: UiMessage, rating: 'UP' | 'DOWN'): Promise<void> {
+  if (!msg.messageId) return
+  try {
+    await chatApi.feedback(msg.messageId, rating)
+    msg.feedback = rating
+    ElMessage.success(rating === 'UP' ? '感谢反馈，已记录为有帮助' : '已记录改进反馈，将纳入评估优化')
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '反馈提交失败'))
+  }
 }
 
 async function copyAnswer(msg: UiMessage): Promise<void> {
@@ -478,8 +499,27 @@ function sessionTime(s: ChatSession): string {
               <button v-if="msg.content" type="button" class="copy-btn" @click="copyAnswer(msg)">
                 {{ copiedKey === msg.key ? '已复制' : '复制回答' }}
               </button>
+              <button
+                v-if="msg.messageId && msg.content"
+                type="button"
+                class="copy-btn"
+                :class="{ active: msg.feedback === 'UP' }"
+                @click="submitFeedback(msg, 'UP')"
+              >
+                {{ msg.feedback === 'UP' ? '已有帮助' : '有帮助' }}
+              </button>
+              <button
+                v-if="msg.messageId && msg.content"
+                type="button"
+                class="copy-btn"
+                :class="{ active: msg.feedback === 'DOWN' }"
+                @click="submitFeedback(msg, 'DOWN')"
+              >
+                {{ msg.feedback === 'DOWN' ? '已反馈需改进' : '需改进' }}
+              </button>
               <span v-if="msg.cached" class="cache-tag">缓存命中</span>
-              <span v-if="msg.latencyMs !== null">耗时 {{ formatLatency(msg.latencyMs) }}</span>
+              <span v-if="msg.ttftMs !== null">首字 {{ formatLatency(msg.ttftMs) }} ·</span>
+              <span v-if="msg.latencyMs !== null">总耗时 {{ formatLatency(msg.latencyMs) }}</span>
               <span v-if="auth.isAdmin && msg.tokenUsage">
                 · Token {{ formatNumber(msg.tokenUsage.totalTokens) }}（输入
                 {{ formatNumber(msg.tokenUsage.promptTokens) }} / 输出

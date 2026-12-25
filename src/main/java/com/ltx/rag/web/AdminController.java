@@ -166,6 +166,13 @@ public class AdminController {
         return Api.ok(repo.listEvalRuns().stream().map(eval::runView).toList());
     }
 
+    /** 检索模式消融对比评测（纯向量 / 纯 BM25 / 混合 RRF / 混合 RRF+特征重排，主集+独立留出集）。 */
+    @GetMapping("/eval/ablation")
+    public Api.Response<Map<String, Object>> evalAblation(HttpServletRequest req) {
+        requireSysAdmin(req);
+        return Api.ok(eval.runAblation());
+    }
+
     @GetMapping("/usage/me")
     public Api.Response<Map<String, Object>> usageMe(HttpServletRequest req) {
         User user = AuthInterceptor.currentUser(req);

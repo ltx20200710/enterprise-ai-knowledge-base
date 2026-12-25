@@ -109,12 +109,15 @@ export interface ChatMessageRecord {
 /** POST /api/chat/ask 非流式备用接口的返回（字段与 SSE done 事件对齐）。 */
 export interface AskResult {
   sessionId: number
+  messageId?: number
   answer: string
   citations: Citation[]
   refused: boolean
   latencyMs: number
+  ttftMs?: number
   tokenUsage: TokenUsage
   cached: boolean
+  generationMode?: string
 }
 
 /** SSE 事件（POST /api/chat/stream，fetch ReadableStream 解析）。 */
@@ -124,10 +127,13 @@ export type ChatStreamEvent =
   | { type: 'citations'; citations: Citation[] }
   | {
       type: 'done'
+      messageId?: number
       refused: boolean
       latencyMs: number
+      ttftMs?: number
       tokenUsage: TokenUsage
       cached: boolean
+      generationMode?: string
     }
   | { type: 'error'; message: string }
 

@@ -14,14 +14,14 @@
 
 ## 功能概览
 
-- **知识问答**：SSE 流式输出、引用卡片可展开原文片段、正文 `[n]` 上标与引用卡片联动、多轮会话、知识库范围选择、无依据时明确拒答不编造
+- **知识问答与反馈闭环**：接入 LangChain4j `OpenAiStreamingChatModel` 实现**真实逐 token SSE 流式输出**与首字延迟（TTFT）采集（未配置密钥时自动降级本地抽取式引擎）；引用卡片可展开原文片段、正文 `[n]` 上标联动、多轮会话、无依据明确拒答；支持用户对回答点赞/点踩纠错，管理员一键将点踩样本晋升为 `eval_cases` 回归评估集
 - **文档流水线**：PDF / Word(.docx) / Markdown / TXT 上传，异步解析 → 标题/段落感知切分 → 向量化，状态机（排队/解析/切分/向量化/完成/失败）与进度反馈，失败可重试，片段可预览
 - **混合召回**：向量余弦 + BM25 关键词双路召回，RRF 融合后特征重排序（融合分 + 标题/章节命中 + 关键词覆盖）
 - **权限隔离**：人力资源 / IT / 产品 / 财务四部门知识库 + 公司公开库；检索阶段即按部门过滤，财务薪酬文档对其他部门员工不可见、不可检索
 - **MCP 工具服务**：JSON-RPC 2.0 over HTTP（Streamable HTTP），`initialize / tools/list / tools/call`，工具 `search_documents`、`get_department_directory`、`get_document_chunk`；API Key / JWT 鉴权、部门权限、参数校验、调用上限、全量审计
 - **Agent 工具层**：LangChain4j `@Tool` 工具注册表，参数校验、单轮调用上限、超时兜底；写操作只引导二次确认，不直接执行
 - **成本治理**：token 用量按用户 / 知识库统计与配额、相同问题缓存（带权限维度）、问答与 MCP 限流
-- **效果评估**：47 条标注问答集（含同义/口语/错别字改写、近域拒答与越权场景），一键评估命中率、Top1、MRR、引用准确与拒答 Precision/Recall，结果留痕
+- **效果评估与消融对比**：47 条主标注集 + 15 条未参与调优的独立留出集（Hold-out Set），支持一键评估与 4 路消融对比（`GET /api/eval/ablation`：纯向量 / 纯 BM25 / 混合 RRF / 混合 RRF+特征重排），实测报告见 `docs/demo/ablation-eval.md`
 - **管理端**：运营看板（问答量、命中率、token 分布、热门问题）、用户与角色管理、评估、审计日志
 
 | 知识库与文档 | MCP 工具 |
@@ -100,26 +100,37 @@ curl -X POST http://localhost:8082/mcp \
 ## 测试
 
 ```bash
-mvn test                                   # 后端 82 个用例
+mvn test                                   # 后端 84 个用例
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-后端覆盖切分、BM25、余弦、RRF、权限隔离、拒答、引用、MCP 协议与越权、评估计算、token 统计、文档解析、JWT 吊销与限流；前端 Vitest 39 个用例。标注集评估实测：47 条用例命中率、Top1、MRR、引用准确率、拒答 Precision/Recall 均为 100%（34 条应答全命中、13 条应拒答全拒答，含强口语改写与近域拒答）。
+后端覆盖切分、BM25、余弦、RRF、4 路消融对比与留出集、权限隔离、拒答、引用、MCP 协议与越权、回答反馈闭环与晋升评估集、评估计算、token 统计、文档解析与 `.docx` Zip Bomb 防护、JWT 吊销与多线程并发滑动窗口限流；前端 Vitest 39 个用例。
+
+### 消融对比与 DeepSeek 真流式实测摘要（完整数据见 `docs/demo/ablation-eval.md`）
+
+| 数据集与模式 | HitRate | Top1 | MRR | 拒答 Precision | 拒答 Recall |
+|---|---:|---:|---:|---:|---:|
+| 主集(47) · `BM25_ONLY` | 100.0% | 100.0% | 1.000 | 100.0% | 46.2% |
+| 主集(47) · `HYBRID_RRF`（无重排） | 100.0% | 100.0% | 1.000 | 100.0% | 30.8% |
+| 主集(47) · `HYBRID_RRF_RERANK`（默认） | **100.0%** | **100.0%** | **1.000** | **100.0%** | **100.0%** |
+| 留出集(15) · `HYBRID_RRF_RERANK`（未调参） | 66.7% | 66.7% | 0.667 | 66.7% | **100.0%** |
+
+接入 DeepSeek `deepseek-chat`（OpenAI 兼容）实测 `POST /api/chat/stream`：真实逐 token 推送（23~33 次 token 事件），首字延迟 **TTFT 181~488 ms**，回答准确标注 `[1][2]` 引用；跨部门越权提问在检索阶段 **1 ms 直接拒答**，零越权泄露且不触发外部 LLM 计费。
 
 ## 已知限制（诚实说明）
 
 - local 模式 embedding 为确定性词袋哈希向量（真实余弦检索，非语义模型），生成为抽取式拼装；配置 `LLM_API_KEY` 后生成走真实大模型，embedding 切换真实模型需同步调整 pgvector 维度并全量重向量化
 - prod 已接线 pgvector 近邻 SQL 召回（带部门权限过滤，失败自动降级内存余弦）与 Redis 问答缓存（失败降级本地 LRU）；完整 prod 中间件链路需在部署机通过 `docker compose` 验证
 - 限流与会话记忆为进程内实现（会话消息落库）；问答缓存 prod 走 Redis、local 走有界 LRU
-- SSE 为生成完成后逐段推送；接入真实模型时可切换为模型逐 token 流式
-- 评估集为种子标注集，指标反映当前种子文档上的表现，不代表真实企业语料效果
+- 配置 `LLM_API_KEY` 后 SSE 走 LangChain4j `OpenAiStreamingChatModel` 真实逐 token 流式推送并统计 TTFT；未配置时降级本地抽取式引擎按句分段推送
+- 主标注集 47 条与独立留出集 15 条的差异已客观记录在 `docs/demo/ablation-eval.md`（留出集暴露了词袋哈希向量在多子句同义表达上的保守拒答边界，生产切换语义 Embedding + Cross-Encoder Reranker 可进一步提升）
 
 ## 生产演进路线
 
 | 维度 | 当前实现 | 规模化/生产推荐升级 |
 |---|---|---|
 | 向量与重排序 | local 词袋哈希 384 维 + BM25 + RRF；prod 接线 pgvector HNSW | 切换 `text-embedding-3-small` / `bge-m3` 语义向量 + Cross-Encoder Reranker（如 `bge-reranker`） |
-| 流式输出 | 生成后按句分段 SSE 推送 | 接入 LangChain4j `StreamingChatModel` 实现真实逐 token 流式 + 首字延迟（TTFT）监控 |
+| 流式输出 | 已接入 `OpenAiStreamingChatModel` 真实逐 token 流式 + TTFT 采集 | 补充工具调用多步流式事件与前端耗时监控大盘 |
 | 权限粒度 | 部门 + 角色级隔离（检索候选集过滤） | 扩展文档级 ACL / 标签矩阵 + 与企业微信/钉钉/OIDC 单点登录同步 |
 | 限流与缓存 | 进程内 `ConcurrentHashMap.compute` 原子滑动窗口；缓存 prod 走 Redis + `SCAN` | 限流迁移 Redis Lua 统一多实例配额，增加语义缓存降低重复 LLM 费用 |
 | 可观测性与评测 | 管理看板 + 审计表 + 47 条标注集自动评估 | 接入 OpenTelemetry + Prometheus（Recall@K / Faithfulness / Ragas）与 CI 回归门禁 |
