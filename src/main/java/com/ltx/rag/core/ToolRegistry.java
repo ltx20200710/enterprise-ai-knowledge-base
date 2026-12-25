@@ -26,9 +26,9 @@ public class ToolRegistry {
     /** 对外暴露的工具定义（MCP tools/list 与 /api/mcp/tools 共用）。 */
     public record ToolDef(String name, String description, Map<String, Object> inputSchema, String permission) {}
 
+    private static final ObjectMapper mapper = new ObjectMapper();
     private final HybridRetriever retriever;
     private final RagRepository repo;
-    private final ObjectMapper mapper = new ObjectMapper();
     private final List<ToolDef> defs;
     private final ExecutorService executor;
 

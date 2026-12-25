@@ -71,9 +71,9 @@ public class AgentTools {
             @P(name = "chunkId", description = "分块 ID") Long chunkId) {
         Chunk c = chunkId == null ? null : repo.findChunk(chunkId);
         // 不存在与无权对外统一错误，不泄露越权分块的存在性（kind 仅供内部审计区分）
-        if (c == null) throw new ToolException(ToolException.NOT_FOUND, "分块不存在或无权访问");
+        if (c == null) throw new ToolException(ToolException.NOT_FOUND, "资源不存在或无权访问");
         if (!retriever.canAccessKb(user, c.kbId())) {
-            throw new ToolException(ToolException.DENIED, "分块不存在或无权访问");
+            throw new ToolException(ToolException.DENIED, "资源不存在或无权访问");
         }
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("chunkId", c.id());

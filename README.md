@@ -95,12 +95,12 @@ curl -X POST http://localhost:8082/mcp \
 - **检索**：查询预处理（停用词过滤、同义词/口语/错别字降权扩展、中文数字归一化、繁简转换）后，384 维向量余弦与 BM25（中文 bigram 分词）双路召回，RRF（k=60）融合，特征重排序；标题/章节入索引文本；最高相关度低于阈值（0.18，47 条标注集标定：应答最低约 0.20、应拒答最高约 0.15）明确拒答
 - **引用**：回答强制标注 `[n]` 并给出文档与章节；弱相关与同章节重复片段不进入引用
 - **权限**：权限在检索阶段过滤而非提示词约束；MCP 工具与网页问答共用同一权限模型，越权调用拒绝并记审计
-- **安全**：BCrypt 密码（注册与改密统一 8~72 位、改密禁止与原密码相同）、JWT 吊销（jti 黑名单）与改密失效（tokenVersion）、注册默认无部门（管理员分配后才可访问部门库）、种子账号仅 local 创建、登录失败锁定、上传 magic bytes 嗅探与解析上限、MCP API Key 上限/过期/改密吊销、CORS 白名单、安全响应头、回答渲染防 XSS、prod 密钥 fail-fast、错误不外泄
+- **安全**：BCrypt 密码（注册与改密统一 8~72 位、改密禁止与原密码相同）、JWT 吊销（jti 黑名单）与改密/改角色失效（tokenVersion）、注册默认无部门（管理员分配后才可访问部门库）、种子账号仅 local 创建、登录失败锁定、上传 magic bytes 嗅探 + `.docx` Zip Bomb 防护（条目数 ≤ 500、解压体积 ≤ 50MB）与解析上限、MCP API Key 上限/过期/改密吊销、CORS 白名单、安全响应头、回答渲染防 XSS、prod 密钥 fail-fast、错误不外泄
 
 ## 测试
 
 ```bash
-mvn test                                   # 后端 80 个用例
+mvn test                                   # 后端 82 个用例
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
@@ -113,3 +113,13 @@ cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 - 限流与会话记忆为进程内实现（会话消息落库）；问答缓存 prod 走 Redis、local 走有界 LRU
 - SSE 为生成完成后逐段推送；接入真实模型时可切换为模型逐 token 流式
 - 评估集为种子标注集，指标反映当前种子文档上的表现，不代表真实企业语料效果
+
+## 生产演进路线
+
+| 维度 | 当前实现 | 规模化/生产推荐升级 |
+|---|---|---|
+| 向量与重排序 | local 词袋哈希 384 维 + BM25 + RRF；prod 接线 pgvector HNSW | 切换 `text-embedding-3-small` / `bge-m3` 语义向量 + Cross-Encoder Reranker（如 `bge-reranker`） |
+| 流式输出 | 生成后按句分段 SSE 推送 | 接入 LangChain4j `StreamingChatModel` 实现真实逐 token 流式 + 首字延迟（TTFT）监控 |
+| 权限粒度 | 部门 + 角色级隔离（检索候选集过滤） | 扩展文档级 ACL / 标签矩阵 + 与企业微信/钉钉/OIDC 单点登录同步 |
+| 限流与缓存 | 进程内 `ConcurrentHashMap.compute` 原子滑动窗口；缓存 prod 走 Redis + `SCAN` | 限流迁移 Redis Lua 统一多实例配额，增加语义缓存降低重复 LLM 费用 |
+| 可观测性与评测 | 管理看板 + 审计表 + 47 条标注集自动评估 | 接入 OpenTelemetry + Prometheus（Recall@K / Faithfulness / Ragas）与 CI 回归门禁 |

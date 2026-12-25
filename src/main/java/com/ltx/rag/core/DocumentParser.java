@@ -25,6 +25,9 @@ public final class DocumentParser {
 
     /** 解析文本长度上限（字符）：超限在流水线层拒绝入库，防超大文档撑爆索引内存。 */
     public static final int MAX_TEXT_CHARS = 2_000_000;
+    /** docx 解压总字节上限与条目数上限（防 Zip Bomb 压缩炸弹打爆内存）。 */
+    static final long MAX_DOCX_UNCOMPRESSED_BYTES = 50L * 1024 * 1024;
+    static final int MAX_DOCX_ENTRIES = 500;
 
     /**
      * magic bytes 与后缀一致性校验：
@@ -48,14 +51,26 @@ public final class DocumentParser {
                         || content[2] != 3 || content[3] != 4) {
                     throw new IllegalArgumentException("文件内容与 .docx 后缀不一致（非 Word 文档）");
                 }
-                // docx 是 zip 包，须含 word/document.xml，防把任意 zip 改名上传
+                // docx 是 zip 包：须含 word/document.xml，且校验条目数与解压总字节数上限防 Zip Bomb
                 boolean hasDocumentXml = false;
+                long totalUncompressed = 0;
+                int entries = 0;
+                byte[] buf = new byte[8192];
                 try (java.util.zip.ZipInputStream zip =
                              new java.util.zip.ZipInputStream(new ByteArrayInputStream(content))) {
                     java.util.zip.ZipEntry entry;
-                    int scanned = 0;
-                    while ((entry = zip.getNextEntry()) != null && scanned++ < 200) {
-                        if ("word/document.xml".equals(entry.getName())) { hasDocumentXml = true; break; }
+                    while ((entry = zip.getNextEntry()) != null) {
+                        if (++entries > MAX_DOCX_ENTRIES) {
+                            throw new IllegalArgumentException("docx 压缩包条目数超出安全上限");
+                        }
+                        if ("word/document.xml".equals(entry.getName())) hasDocumentXml = true;
+                        int n;
+                        while ((n = zip.read(buf)) > 0) {
+                            totalUncompressed += n;
+                            if (totalUncompressed > MAX_DOCX_UNCOMPRESSED_BYTES) {
+                                throw new IllegalArgumentException("docx 解压后体积超出安全上限（50MB）");
+                            }
+                        }
                     }
                 } catch (IOException e) {
                     throw new IllegalArgumentException("文件内容与 .docx 后缀不一致（压缩包损坏）");

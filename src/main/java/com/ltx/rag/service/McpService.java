@@ -42,12 +42,12 @@ public class McpService {
     public record RpcResult(int httpStatus, Map<String, Object> body) {}
     private record Caller(User user) {}
 
+    private static final ObjectMapper mapper = new ObjectMapper();
     private final RagRepository repo;
     private final ToolRegistry registry;
     private final RateLimiter rateLimiter;
     private final String jwtSecret;
     private final int mcpPerMinute;
-    private final ObjectMapper mapper = new ObjectMapper();
     private final SecureRandom random = new SecureRandom();
 
     public McpService(RagRepository repo, ToolRegistry registry, RateLimiter rateLimiter, String jwtSecret,

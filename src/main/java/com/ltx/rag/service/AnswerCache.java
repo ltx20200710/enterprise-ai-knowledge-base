@@ -37,9 +37,9 @@ public class AnswerCache {
             return size() > MAX_ENTRIES;
         }
     };
+    private static final ObjectMapper mapper = new ObjectMapper();
     private final ObjectProvider<StringRedisTemplate> redisProvider;
     private final boolean redisEnabled;
-    private final ObjectMapper mapper = new ObjectMapper();
 
     public AnswerCache(ObjectProvider<StringRedisTemplate> redisProvider,
                        @Value("${rag.cache.redis:false}") boolean redisEnabled) {

@@ -145,4 +145,34 @@ class RateLimitTest {
         assertThrows(AgentTools.ToolException.class,
                 () -> registry.execute(user, "get_document_chunk", Map.of("chunkId", "not-a-number")));
     }
+
+    @Test
+    void rateLimiterConcurrentNoBypass() throws Exception {
+        com.ltx.rag.service.RateLimiter limiter = new com.ltx.rag.service.RateLimiter();
+        int threads = 40;
+        int limit = 10;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(threads);
+        java.util.concurrent.atomic.AtomicInteger allowed = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            for (int i = 0; i < threads; i++) {
+                pool.submit(() -> {
+                    try {
+                        start.await();
+                        if (limiter.tryAcquire("concurrent:user", limit, 60_000)) allowed.incrementAndGet();
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            }
+            start.countDown();
+            done.await();
+            assertEquals(limit, allowed.get(), "并发下滑动窗口限流不得超过配额");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

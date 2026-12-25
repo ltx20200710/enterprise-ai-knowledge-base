@@ -65,4 +65,21 @@ class ParserTest {
     void parseUnsupportedTypeThrows() {
         assertThrows(Exception.class, () -> DocumentParser.parse("exe", new byte[]{1, 2, 3}));
     }
+
+    @Test
+    void validateMagicRejectsTooManyZipEntries() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("word/document.xml"));
+            zip.write("<w:document/>".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            for (int i = 0; i < 505; i++) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("extra/" + i + ".txt"));
+                zip.write('x');
+                zip.closeEntry();
+            }
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> DocumentParser.validateMagic("docx", out.toByteArray()));
+    }
 }

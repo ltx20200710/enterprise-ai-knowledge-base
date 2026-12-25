@@ -42,10 +42,10 @@ public class ChatService {
     private final RateLimiter rateLimiter;
     private final AnswerCache cache;
     private final TransactionTemplate tx;
+    private static final ObjectMapper mapper = new ObjectMapper();
     private final int chatPerMinute;
     private final int topK;
     private final long monthlyQuota;
-    private final ObjectMapper mapper = new ObjectMapper();
 
     public ChatService(RagRepository repo, HybridRetriever retriever, AnswerEngine engine,
                        RateLimiter rateLimiter, AnswerCache cache, TransactionTemplate tx,

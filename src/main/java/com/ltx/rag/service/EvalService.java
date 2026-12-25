@@ -28,9 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class EvalService {
     private static final Logger log = LoggerFactory.getLogger(EvalService.class);
+    private static final ObjectMapper mapper = new ObjectMapper();
     private final RagRepository repo;
     private final ChatService chat;
-    private final ObjectMapper mapper = new ObjectMapper();
     private final long cooldownMs;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile long lastRunFinishedAt = 0;
