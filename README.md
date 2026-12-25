@@ -1,5 +1,13 @@
 # 智库 · 企业级 AI 知识库问答系统
 
+[![CI](https://github.com/ltx20200710/enterprise-ai-knowledge-base/actions/workflows/ci.yml/badge.svg)](https://github.com/ltx20200710/enterprise-ai-knowledge-base/actions/workflows/ci.yml)
+![Java 17](https://img.shields.io/badge/Java-17-orange)
+![Spring Boot 3.2](https://img.shields.io/badge/Spring%20Boot-3.2.5-brightgreen)
+![LangChain4j](https://img.shields.io/badge/LangChain4j-1.25.0-018790)
+![Vue 3.5](https://img.shields.io/badge/Vue-3.5-42b883)
+![MCP](https://img.shields.io/badge/MCP-JSON--RPC%202.0-0b4f6c)
+![License MIT](https://img.shields.io/badge/License-MIT-blue)
+
 面向企业内部文档的智能问答系统：制度、流程、产品与技术文档统一入库，员工以自然语言提问，系统检索相关片段生成**带引用来源**的回答；按部门做权限隔离；知识库能力同时通过 **MCP（Model Context Protocol）** 协议封装为标准工具服务，供外部 AI 客户端 / Agent 以统一协议发现与调用。
 
 ![问答与引用](docs/demo/pages/02-chat-citations.png)
@@ -21,6 +29,10 @@
 | ![知识库](docs/demo/pages/03-knowledge.png) | ![MCP](docs/demo/pages/04-mcp.png) |
 | 管理看板 | 效果评估 |
 | ![看板](docs/demo/pages/05-admin-dashboard.png) | ![评估](docs/demo/pages/07-admin-eval.png) |
+
+## 系统架构
+
+![架构图](docs/architecture.svg)
 
 ## 技术栈
 
@@ -83,7 +95,7 @@ curl -X POST http://localhost:8082/mcp \
 - **检索**：查询预处理（停用词过滤、同义词/口语/错别字降权扩展、中文数字归一化、繁简转换）后，384 维向量余弦与 BM25（中文 bigram 分词）双路召回，RRF（k=60）融合，特征重排序；标题/章节入索引文本；最高相关度低于阈值（0.18，47 条标注集标定：应答最低约 0.20、应拒答最高约 0.15）明确拒答
 - **引用**：回答强制标注 `[n]` 并给出文档与章节；弱相关与同章节重复片段不进入引用
 - **权限**：权限在检索阶段过滤而非提示词约束；MCP 工具与网页问答共用同一权限模型，越权调用拒绝并记审计
-- **安全**：BCrypt 密码、JWT 吊销（jti 黑名单）与改密失效（tokenVersion）、注册默认无部门（管理员分配后才可访问部门库）、种子账号仅 local 创建、登录失败锁定、上传 magic bytes 嗅探与解析上限、MCP API Key 上限/过期/改密吊销、CORS 白名单、安全响应头、回答渲染防 XSS、prod 密钥 fail-fast、错误不外泄
+- **安全**：BCrypt 密码（注册与改密统一 8~72 位、改密禁止与原密码相同）、JWT 吊销（jti 黑名单）与改密失效（tokenVersion）、注册默认无部门（管理员分配后才可访问部门库）、种子账号仅 local 创建、登录失败锁定、上传 magic bytes 嗅探与解析上限、MCP API Key 上限/过期/改密吊销、CORS 白名单、安全响应头、回答渲染防 XSS、prod 密钥 fail-fast、错误不外泄
 
 ## 测试
 
@@ -97,7 +109,7 @@ cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 ## 已知限制（诚实说明）
 
 - local 模式 embedding 为确定性词袋哈希向量（真实余弦检索，非语义模型），生成为抽取式拼装；配置 `LLM_API_KEY` 后生成走真实大模型，embedding 切换真实模型需同步调整 pgvector 维度并全量重向量化
-- prod 已接线 pgvector 近邻 SQL 召回（带部门权限过滤，失败自动降级内存余弦）与 Redis 问答缓存（失败降级本地 LRU）；云端环境拦截 Java 到中间件的 TCP，prod 中间件链路未在云端实测，docker-compose 需在部署机验证
+- prod 已接线 pgvector 近邻 SQL 召回（带部门权限过滤，失败自动降级内存余弦）与 Redis 问答缓存（失败降级本地 LRU）；完整 prod 中间件链路需在部署机通过 `docker compose` 验证
 - 限流与会话记忆为进程内实现（会话消息落库）；问答缓存 prod 走 Redis、local 走有界 LRU
 - SSE 为生成完成后逐段推送；接入真实模型时可切换为模型逐 token 流式
 - 评估集为种子标注集，指标反映当前种子文档上的表现，不代表真实企业语料效果

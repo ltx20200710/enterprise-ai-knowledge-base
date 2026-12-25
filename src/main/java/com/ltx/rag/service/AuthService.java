@@ -96,8 +96,11 @@ public class AuthService {
         if (oldPassword == null || !encoder.matches(oldPassword, user.passwordHash())) {
             throw BizException.badRequest("原密码不正确");
         }
-        if (newPassword == null || newPassword.length() < 6 || newPassword.length() > 72) {
-            throw BizException.badRequest("新密码需为 6~72 位");
+        if (newPassword == null || newPassword.length() < 8 || newPassword.length() > 72) {
+            throw BizException.badRequest("新密码需为 8~72 位");
+        }
+        if (encoder.matches(newPassword, user.passwordHash())) {
+            throw BizException.badRequest("新密码不能与原密码相同");
         }
         repo.updatePassword(user.id(), encoder.encode(newPassword)); // tokenVersion+1，旧 token 全部失效
         int revoked = repo.revokeAllApiKeys(user.id());             // 改密吊销全部 MCP API Key

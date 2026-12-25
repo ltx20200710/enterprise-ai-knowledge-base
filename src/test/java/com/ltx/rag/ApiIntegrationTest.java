@@ -132,20 +132,31 @@ class ApiIntegrationTest {
 
     @Test
     void changePasswordInvalidatesOldToken() throws Exception {
-        String token = login("lisi", "user123");
+        // 使用独立临时账号测试改密策略，不影响其它用例依赖的种子账号密码
+        String uname = "pwchg" + System.nanoTime() % 1_000_000;
+        MvcResult reg = mvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "username", uname, "password", "initpass123", "displayName", "改密测试"))))
+                .andExpect(status().isOk()).andReturn();
+        String token = json(reg).get("data").get("token").asText();
+        // 短于 8 位或与原密码相同须拒绝
+        mvc.perform(post("/api/auth/change-password").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("oldPassword", "initpass123", "newPassword", "1234567"))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/auth/change-password").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("oldPassword", "initpass123", "newPassword", "initpass123"))))
+                .andExpect(status().isBadRequest());
         MvcResult r = mvc.perform(post("/api/auth/change-password").header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(mapper.writeValueAsString(Map.of("oldPassword", "user123", "newPassword", "newpass456"))))
+                        .content(mapper.writeValueAsString(Map.of("oldPassword", "initpass123", "newPassword", "newpass456"))))
                 .andExpect(status().isOk()).andReturn();
         String newToken = json(r).get("data").get("token").asText();
         mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + newToken)).andExpect(status().isOk());
-        // 还原密码，避免影响其它用例
-        mvc.perform(post("/api/auth/change-password").header("Authorization", "Bearer " + newToken)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(mapper.writeValueAsString(Map.of("oldPassword", "newpass456", "newPassword", "user123"))))
-                .andExpect(status().isOk());
     }
 
     @Test

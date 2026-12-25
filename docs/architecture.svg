@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2f9fb"/>
+      <stop offset="100%" stop-color="#e6f4f7"/>
+    </linearGradient>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0b4f6c"/>
+      <stop offset="100%" stop-color="#018790"/>
+    </linearGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#4a6b78"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0b4f6c" flood-opacity="0.09"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="540" rx="16" fill="url(#bg)"/>
+  <text x="490" y="38" text-anchor="middle" font-size="20" font-weight="700" fill="#0d2b36">智库 · 企业级 AI 知识库问答系统架构图</text>
+  <text x="490" y="58" text-anchor="middle" font-size="12" fill="#4a6b78">Spring Boot 3.2 · LangChain4j · Vue 3 + TypeScript · pgvector / BM25 / RRF · MCP (JSON-RPC 2.0)</text>
+
+  <!-- 双入口 -->
+  <rect x="40" y="82" width="580" height="60" rx="12" fill="url(#brand)" filter="url(#shadow)"/>
+  <text x="330" y="108" text-anchor="middle" font-size="14.5" font-weight="700" fill="#fff">Web 前端（Vue 3.5 + TS + Pinia + Element Plus）</text>
+  <text x="330" y="128" text-anchor="middle" font-size="11.5" fill="#d3f0f4">SSE 流式问答 · 引用溯源展开 · 文档管理与分块预览 · 运营看板与 47 条评估集</text>
+
+  <rect x="640" y="82" width="300" height="60" rx="12" fill="#145f7a" filter="url(#shadow)"/>
+  <text x="790" y="108" text-anchor="middle" font-size="14.5" font-weight="700" fill="#fff">外部 AI 客户端 / Agent</text>
+  <text x="790" y="128" text-anchor="middle" font-size="11.5" fill="#d3f0f4">POST /mcp · Streamable HTTP + JSON-RPC 2.0</text>
+
+  <!-- 箭头 -->
+  <line x1="330" y1="142" x2="330" y2="170" stroke="#4a6b78" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="790" y1="142" x2="790" y2="170" stroke="#4a6b78" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- 鉴权与治理层 -->
+  <rect x="40" y="172" width="900" height="48" rx="10" fill="#ffffff" stroke="#b0d9e0" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="195" y="200" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0d3b4c">JWT / API Key 鉴权与吊销 (jti + tokenVersion)</text>
+  <line x1="355" y1="184" x2="355" y2="208" stroke="#b0d9e0" stroke-width="1"/>
+  <text x="515" y="200" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0d3b4c">部门权限过滤（HR / IT / PM / FIN / PUBLIC）</text>
+  <line x1="675" y1="184" x2="675" y2="208" stroke="#b0d9e0" stroke-width="1"/>
+  <text x="810" y="200" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0d3b4c">限流 · Token 配额 · 审计</text>
+
+  <!-- 箭头到核心引擎 -->
+  <line x1="145" y1="220" x2="145" y2="250" stroke="#4a6b78" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="375" y1="220" x2="375" y2="250" stroke="#4a6b78" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="605" y1="220" x2="605" y2="250" stroke="#4a6b78" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="835" y1="220" x2="835" y2="250" stroke="#4a6b78" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- 4 个核心模块 -->
+  <rect x="40" y="252" width="210" height="108" rx="12" fill="#fff" stroke="#4db6c2" stroke-width="1.5" filter="url(#shadow)"/>
+  <rect x="40" y="252" width="210" height="28" rx="12" fill="#027788"/>
+  <rect x="40" y="268" width="210" height="12" fill="#027788"/>
+  <text x="145" y="271" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">文档入库流水线</text>
+  <text x="145" y="299" text-anchor="middle" font-size="11.5" fill="#1b3a44">PDFBox · POI · MD/TXT</text>
+  <text x="145" y="317" text-anchor="middle" font-size="11" fill="#4a6b78">magic bytes 嗅探 · 异步状态机</text>
+  <text x="145" y="338" text-anchor="middle" font-size="11" fill="#027788">标题感知切分（400 字 / 重叠 60）</text>
+
+  <rect x="270" y="252" width="210" height="108" rx="12" fill="#fff" stroke="#4db6c2" stroke-width="1.5" filter="url(#shadow)"/>
+  <rect x="270" y="252" width="210" height="28" rx="12" fill="#0b4f6c"/>
+  <rect x="270" y="268" width="210" height="12" fill="#0b4f6c"/>
+  <text x="375" y="271" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">混合检索引擎 HybridRetriever</text>
+  <text x="375" y="299" text-anchor="middle" font-size="11.5" fill="#1b3a44">向量余弦 + BM25 双路召回</text>
+  <text x="375" y="317" text-anchor="middle" font-size="11" fill="#4a6b78">同义/口语/繁简预处理 + RRF(k=60)</text>
+  <text x="375" y="338" text-anchor="middle" font-size="11" fill="#0b4f6c">特征重排序 · 原子快照发布</text>
+
+  <rect x="500" y="252" width="210" height="108" rx="12" fill="#fff" stroke="#4db6c2" stroke-width="1.5" filter="url(#shadow)"/>
+  <rect x="500" y="252" width="210" height="28" rx="12" fill="#00838f"/>
+  <rect x="500" y="268" width="210" height="12" fill="#00838f"/>
+  <text x="605" y="271" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">回答生成 AnswerEngine</text>
+  <text x="605" y="299" text-anchor="middle" font-size="11.5" fill="#1b3a44">LangChain4j / 抽取式兜底</text>
+  <text x="605" y="317" text-anchor="middle" font-size="11" fill="#4a6b78">低相关度拒答（阈值 0.18 标定）</text>
+  <text x="605" y="338" text-anchor="middle" font-size="11" fill="#00838f">[n] 引用校验 · 提示注入分隔防护</text>
+
+  <rect x="730" y="252" width="210" height="108" rx="12" fill="#fff" stroke="#4db6c2" stroke-width="1.5" filter="url(#shadow)"/>
+  <rect x="730" y="252" width="210" height="28" rx="12" fill="#15657a"/>
+  <rect x="730" y="268" width="210" height="12" fill="#15657a"/>
+  <text x="835" y="271" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">MCP &amp; Agent 工具注册表</text>
+  <text x="835" y="299" text-anchor="middle" font-size="11.5" fill="#1b3a44">search_documents</text>
+  <text x="835" y="317" text-anchor="middle" font-size="11" fill="#4a6b78">get_department_directory</text>
+  <text x="835" y="338" text-anchor="middle" font-size="11" fill="#15657a">get_document_chunk（全量审计）</text>
+
+  <!-- 箭头到存储与外部模型 -->
+  <line x1="145" y1="360" x2="185" y2="404" stroke="#4a6b78" stroke-width="1.7" marker-end="url(#arr)"/>
+  <line x1="375" y1="360" x2="185" y2="404" stroke="#4a6b78" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="375" y1="360" x2="490" y2="404" stroke="#4a6b78" stroke-width="1.7" marker-end="url(#arr)"/>
+  <line x1="605" y1="360" x2="795" y2="404" stroke="#4a6b78" stroke-width="1.7" marker-end="url(#arr)"/>
+  <line x1="835" y1="360" x2="375" y2="310" stroke="#4a6b78" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+
+  <!-- 基础设施层 -->
+  <rect x="40" y="406" width="290" height="92" rx="12" fill="#fff" stroke="#00838f" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="185" y="434" text-anchor="middle" font-size="14" font-weight="700" fill="#0b4f6c">PostgreSQL 16 + pgvector / H2</text>
+  <text x="185" y="456" text-anchor="middle" font-size="11.5" fill="#4a6b78">文档 · 分块 · 384 维 vector(hnsw 索引)</text>
+  <text x="185" y="476" text-anchor="middle" font-size="11" fill="#6b8e99">会话 · 用量 · API Key · 审计 · 评估记录</text>
+
+  <rect x="345" y="406" width="290" height="92" rx="12" fill="#fff" stroke="#d84315" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="490" y="434" text-anchor="middle" font-size="14" font-weight="700" fill="#b71c1c">Redis 7（prod）/ LRU（local）</text>
+  <text x="490" y="456" text-anchor="middle" font-size="11.5" fill="#4a6b78">带权限维度的问答缓存</text>
+  <text x="490" y="476" text-anchor="middle" font-size="11" fill="#6b8e99">故障自动降级内存 LRU 保障可用性</text>
+
+  <rect x="650" y="406" width="290" height="92" rx="12" fill="#fff" stroke="#15657a" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="795" y="434" text-anchor="middle" font-size="14" font-weight="700" fill="#0b4f6c">OpenAI 兼容大模型（可选）</text>
+  <text x="795" y="456" text-anchor="middle" font-size="11.5" fill="#4a6b78">LLM_API_KEY 注入后启用真实生成</text>
+  <text x="795" y="476" text-anchor="middle" font-size="11" fill="#6b8e99">未配置时使用本地抽取式引擎，零编造</text>
+
+  <text x="490" y="523" text-anchor="middle" font-size="11" fill="#5e7f8c">权限过滤位于检索候选集阶段，而非提示词约束 · MCP 工具与网页问答共用同一权限模型</text>
+</svg>

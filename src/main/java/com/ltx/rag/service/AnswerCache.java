@@ -14,7 +14,6 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 问答缓存：相同问题（key 含权限维度）10 分钟内复用生成结果，省模型成本。
@@ -30,11 +29,11 @@ public class AnswerCache {
     private static final long TTL_MS = 10 * 60_000;
     private static final String REDIS_PREFIX = "rag:answer:";
 
-    private record Entry(AnswerEngine.Generated generated, long expiresAt) {}
+    private record CacheItem(AnswerEngine.Generated generated, long expiresAt) {}
 
-    private final Map<String, Entry> local = new LinkedHashMap<>(128, 0.75f, true) {
+    private final Map<String, CacheItem> local = new LinkedHashMap<>(128, 0.75f, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Entry> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, CacheItem> eldest) {
             return size() > MAX_ENTRIES;
         }
     };
@@ -60,13 +59,13 @@ public class AnswerCache {
             }
         }
         synchronized (local) {
-            Entry entry = local.get(key);
-            if (entry == null) return null;
-            if (entry.expiresAt() <= System.currentTimeMillis()) {
+            CacheItem item = local.get(key);
+            if (item == null) return null;
+            if (item.expiresAt() <= System.currentTimeMillis()) {
                 local.remove(key);
                 return null;
             }
-            return entry.generated();
+            return item.generated();
         }
     }
 
@@ -82,18 +81,29 @@ public class AnswerCache {
             }
         }
         synchronized (local) {
-            local.put(key, new Entry(generated, System.currentTimeMillis() + TTL_MS));
+            local.put(key, new CacheItem(generated, System.currentTimeMillis() + TTL_MS));
         }
     }
 
-    /** 全量失效（文档入库成功/删除后调用）。 */
+    /** 全量失效（文档入库成功/删除后调用）：Redis 侧使用非阻塞 SCAN 分批删除，避免 KEYS 阻塞主线程。 */
     public void clear() {
         synchronized (local) { local.clear(); }
         StringRedisTemplate redis = redis();
         if (redis != null) {
             try {
-                Set<String> keys = redis.keys(REDIS_PREFIX + "*");
-                if (keys != null && !keys.isEmpty()) redis.delete(keys);
+                var options = org.springframework.data.redis.core.ScanOptions.scanOptions()
+                        .match(REDIS_PREFIX + "*").count(200).build();
+                java.util.List<String> batch = new java.util.ArrayList<>();
+                try (var cursor = redis.scan(options)) {
+                    while (cursor.hasNext()) {
+                        batch.add(cursor.next());
+                        if (batch.size() >= 200) {
+                            redis.delete(batch);
+                            batch.clear();
+                        }
+                    }
+                }
+                if (!batch.isEmpty()) redis.delete(batch);
             } catch (Exception e) {
                 log.warn("Redis 问答缓存清理失败: {}", e.getMessage());
             }

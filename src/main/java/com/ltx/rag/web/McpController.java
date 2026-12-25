@@ -38,9 +38,11 @@ public class McpController {
                                                    @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                                    @RequestHeader(value = "Authorization", required = false) String auth) {
         if (request == null) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "jsonrpc", "2.0", "id", "", "error",
-                    Map.of("code", -32700, "message", "Parse error: 请求体须为 JSON-RPC 对象")));
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("jsonrpc", "2.0");
+            err.put("id", null);
+            err.put("error", Map.of("code", -32700, "message", "Parse error: 请求体须为 JSON-RPC 对象"));
+            return ResponseEntity.badRequest().body(err);
         }
         McpService.RpcResult r = mcp.handle(request, apiKey, auth);
         if (r.body() == null) return ResponseEntity.status(r.httpStatus()).build();

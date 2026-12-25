@@ -114,6 +114,10 @@ public class McpService {
     // ---------- JSON-RPC 处理 ----------
     public RpcResult handle(Map<String, Object> request, String apiKeyHeader, String authHeader) {
         Object id = request.get("id");
+        Object jsonrpc = request.get("jsonrpc");
+        if (jsonrpc != null && !"2.0".equals(String.valueOf(jsonrpc))) {
+            return new RpcResult(400, error(id, -32600, "Invalid Request: jsonrpc 必须为 2.0"));
+        }
         String method = Objects.toString(request.get("method"), "");
         Caller caller = authenticate(apiKeyHeader, authHeader);
         if (caller == null) {
@@ -126,6 +130,10 @@ public class McpService {
                     System.currentTimeMillis(), "超过 " + mcpPerMinute + " 次/分钟上限");
             return new RpcResult(200, error(id, -32000,
                     "调用过于频繁，超过上限 " + mcpPerMinute + " 次/分钟"));
+        }
+        // JSON-RPC 通知（无 id 且以 notifications/ 开头）按规范返回 202 且无响应体
+        if (id == null && method.startsWith("notifications/")) {
+            return new RpcResult(202, null);
         }
         try {
             return switch (method) {
@@ -224,7 +232,7 @@ public class McpService {
             audit(name, user, denied ? "DENIED" : "ERROR", start, summarizeArgs(args));
             int code = invalid ? -32602 : -32000;
             // 不存在/无权对外统一文案，不泄露越权资源存在性
-            String message = (denied || notFound) ? "分块不存在或无权访问" : e.getMessage();
+            String message = (denied || notFound) ? "资源不存在或无权访问" : e.getMessage();
             return new RpcResult(200, error(id, code, message));
         } catch (Exception e) {
             log.warn("MCP 工具执行异常 tool={} userId={}", name, user.id(), e);
